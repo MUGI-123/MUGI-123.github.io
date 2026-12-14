@@ -4208,20 +4208,32 @@ const ORNAMENT_SHARED_GEOS = {
   hitSphere: new THREE.SphereGeometry(0.44, 10, 10)
 };
 
-function createDarkHaloTexture() {
+const ORNAMENT_AURA_RGB = {
+  crystal_star: '79, 210, 255',
+  aurora_orb: '44, 232, 136',
+  polaris_bell: '255, 212, 71',
+  stardust_gift: '255, 82, 114',
+  xmas_stocking: '255, 79, 107',
+  gingerbread_man: '232, 140, 56'
+};
+const ornamentAuraTexCache = {};
+function getOrnamentAuraTexture(type) {
+  if (ornamentAuraTexCache[type]) return ornamentAuraTexCache[type];
+  const rgb = ORNAMENT_AURA_RGB[type] || ORNAMENT_AURA_RGB.crystal_star;
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 64;
   const ctx = c.getContext('2d');
   const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, 'rgba(2, 6, 17, 0.46)');
-  g.addColorStop(0.55, 'rgba(2, 6, 17, 0.22)');
-  g.addColorStop(1, 'rgba(2, 6, 17, 0)');
+  g.addColorStop(0, `rgba(${rgb}, 0.36)`);
+  g.addColorStop(0.5, `rgba(${rgb}, 0.14)`);
+  g.addColorStop(1, `rgba(${rgb}, 0)`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
+  const tex = new THREE.CanvasTexture(c);
+  ornamentAuraTexCache[type] = tex;
+  return tex;
 }
-const ornamentDarkHaloTex = createDarkHaloTexture();
 
 function build6PointCrystalStarGeo(outerR, innerR, depthZ) {
   const verts = [];
@@ -4247,6 +4259,7 @@ function build6PointCrystalStarGeo(outerR, innerR, depthZ) {
 
 const ORNAMENT_FORM_GEOS = (() => {
   const starShell = build6PointCrystalStarGeo(0.24, 0.10, 0.08);
+  const starRidges = new THREE.EdgesGeometry(starShell, 18);
   const starWire = new THREE.WireframeGeometry(starShell);
   const starInnerWire = new THREE.WireframeGeometry(build6PointCrystalStarGeo(0.145, 0.06, 0.045));
 
@@ -4299,7 +4312,7 @@ const ORNAMENT_FORM_GEOS = (() => {
   const gingerButton = new THREE.SphereGeometry(0.017, 8, 8);
 
   return {
-    starShell, starWire, starInnerWire,
+    starShell, starRidges, starWire, starInnerWire,
     orbSphere, orbRing, orbCapShell, orbCapWire,
     bellShell, bellWire, bellLip, bellFinialGeo, bellFinialWire, bellClapperGeo, bellClapperWire,
     giftBox, giftBoxEdges, giftRibA, giftRibAEdges, giftRibB, giftRibBEdges, giftBowLoop, giftKnot,
@@ -4377,6 +4390,7 @@ function getInnerStardustGeometry(type) {
   return geo;
 }
 
+// 3-Stage Illuminated Stained-Glass Lantern Shader (Breathing Wick + Jewel Core + Luminous Rim)
 function createFresnelShellMaterial(coreHex, rimHex, baseAlpha, isReflection, isAuroraOrb = false, isDoubleSide = false) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -4416,29 +4430,25 @@ function createFresnelShellMaterial(coreHex, rimHex, baseAlpha, isReflection, is
         float freeze = smoothstep(0.32, 1.0, uCondense);
         if (freeze <= 0.01) discard;
 
-        vec3 N = normalize(vNormal);
-        if (!gl_FrontFacing) N = -N;
-        vec3 V = normalize(vViewDir);
-
-        vec3 L1 = normalize(vec3(0.45, 0.78, 0.55));
-        float diff = 0.50 + 0.50 * max(dot(N, L1), 0.0);
-        float spec = pow(max(dot(N, normalize(L1 + V)), 0.0), 26.0) * 0.45;
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.35);
+        float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
+        float fresnel = pow(1.0 - ndotv, 1.85);
+        float breath = 0.88 + 0.12 * sin(uTime * 2.3 + vLocal.y * 5.0);
+        float wick = pow(ndotv, 2.4) * 0.42 * breath;
 
         vec3 core = uCoreCol;
         vec3 rim = uRimCol;
         if (uAuroraOrb > 0.5) {
           float wave = 0.5 + 0.5 * sin(vLocal.y * 12.0 + vLocal.x * 7.0 - uTime * 2.1);
-          core = mix(vec3(0.04, 0.54, 0.27), vec3(0.10, 0.78, 0.42), wave);
+          core = mix(vec3(0.06, 0.58, 0.30), vec3(0.18, 0.88, 0.52), wave);
         }
 
-        vec3 col = core * diff + rim * (fresnel * 0.50 + spec * 0.52 + uTapGlow * 0.34);
-        float alpha = (0.86 + fresnel * 0.12) * uAlpha * freeze;
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.98));
+        vec3 col = mix(core, rim, clamp(fresnel * 0.90 + wick + uTapGlow * 0.42, 0.0, 1.0)) * (1.06 + wick * 0.18 + uTapGlow * 0.25);
+        float alpha = (0.64 + fresnel * 0.28) * uAlpha * freeze;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
       }
     `,
     transparent: true,
-    depthWrite: !isReflection,
+    depthWrite: false,
     side: isDoubleSide ? THREE.DoubleSide : THREE.FrontSide,
     blending: THREE.NormalBlending
   });
@@ -4509,7 +4519,7 @@ function createOrnamentParticleMaterial(isReflection) {
   });
 }
 
-function buildScheme1Ornament(type, isReflection) {
+function buildOrnament3D(type, isReflection) {
   const group = new THREE.Group();
   const shellMats = [];
   const lineEntries = [];
@@ -4524,62 +4534,75 @@ function buildScheme1Ornament(type, isReflection) {
     return m;
   };
 
+  const addLine = (geo, hex, baseOp, yPos) => {
+    const targetOp = isReflection ? baseOp * 0.38 : baseOp;
+    const mat = new THREE.LineBasicMaterial({
+      color: hex,
+      transparent: true,
+      opacity: targetOp,
+      depthWrite: false,
+      blending: THREE.NormalBlending
+    });
+    const obj = new THREE.LineSegments(geo, mat);
+    obj.position.y = yPos;
+    obj.renderOrder = isReflection ? 1 : 6;
+    group.add(obj);
+    lineEntries.push({ mat, targetOp });
+    return obj;
+  };
+
   if (type === 'crystal_star') {
-    // Glazed glacier-sapphire star + raised ice-mint inner jewel star
-    addShell(ORNAMENT_FORM_GEOS.starShell, 0x1ca3f2, 0xc8f4ff, 0.94, -0.29);
-    const innerStar = addShell(ORNAMENT_FORM_GEOS.starShell, 0x00d9b8, 0xe0fff8, 0.96, -0.29);
-    innerStar.scale.set(0.60, 0.60, 1.25);
+    addShell(ORNAMENT_FORM_GEOS.starShell, 0x167cd4, 0x9ceeff, 0.90, -0.29);
+    const innerStar = addShell(ORNAMENT_FORM_GEOS.starShell, 0x0eb898, 0x78ffe6, 0.92, -0.29);
+    innerStar.scale.set(0.56, 0.56, 1.25);
+    addLine(ORNAMENT_FORM_GEOS.starRidges, 0xb5f3ff, 0.72, -0.29);
   } else if (type === 'aurora_orb') {
-    // Satin emerald glass orb + warm gold & emerald orbital rings + gold cap
-    addShell(ORNAMENT_FORM_GEOS.orbSphere, 0x0b8f48, 0x9effc8, 0.96, -0.29, true);
-    const r1 = addShell(ORNAMENT_FORM_GEOS.orbRing, 0xf2c84b, 0xfff6cf, 0.92, -0.29);
+    addShell(ORNAMENT_FORM_GEOS.orbSphere, 0x0b783e, 0x75ffb8, 0.92, -0.29, true);
+    const r1 = addShell(ORNAMENT_FORM_GEOS.orbRing, 0xc99418, 0xffe278, 0.92, -0.29);
     r1.rotation.set(0.45, 0.3, 0.25);
-    r1.scale.set(1.0, 1.0, 1.8);
-    const r2 = addShell(ORNAMENT_FORM_GEOS.orbRing, 0x42e88a, 0xd8ffe6, 0.90, -0.29);
+    r1.scale.set(1.0, 1.0, 1.7);
+    const r2 = addShell(ORNAMENT_FORM_GEOS.orbRing, 0x149952, 0x68ffaa, 0.90, -0.29);
     r2.rotation.set(-0.55, 0.8, -0.35);
-    r2.scale.set(1.0, 1.0, 1.8);
-    addShell(ORNAMENT_FORM_GEOS.orbCapShell, 0xe8b838, 0xfff0b3, 0.96, -0.078);
+    r2.scale.set(1.0, 1.0, 1.7);
+    addShell(ORNAMENT_FORM_GEOS.orbCapShell, 0xb88416, 0xffea96, 0.92, -0.078);
   } else if (type === 'polaris_bell') {
-    // Rich golden-yellow glazed enamel bell + gold finial & deep amber clapper
-    addShell(ORNAMENT_FORM_GEOS.bellShell, 0xe6a800, 0xfff099, 0.96, -0.095, false, true);
-    const lip = addShell(ORNAMENT_FORM_GEOS.bellLip, 0xffcf33, 0xfff6c2, 0.98, -0.375, false, true);
+    addShell(ORNAMENT_FORM_GEOS.bellShell, 0xc98a00, 0xffec78, 0.92, -0.095, false, true);
+    const lip = addShell(ORNAMENT_FORM_GEOS.bellLip, 0xe0a208, 0xfff4a8, 0.94, -0.375, false, true);
     lip.rotation.x = Math.PI / 2;
-    lip.scale.set(1.0, 1.0, 2.0);
-    const fin = addShell(ORNAMENT_FORM_GEOS.bellFinialGeo, 0xffd84d, 0xfff7cc, 0.96, -0.068);
+    lip.scale.set(1.0, 1.0, 1.9);
+    const fin = addShell(ORNAMENT_FORM_GEOS.bellFinialGeo, 0xd4960a, 0xffef8a, 0.92, -0.068);
     fin.scale.set(0.65, 1.25, 0.65);
-    const clap = addShell(ORNAMENT_FORM_GEOS.bellClapperGeo, 0xd97300, 0xffcf78, 0.98, -0.405);
+    const clap = addShell(ORNAMENT_FORM_GEOS.bellClapperGeo, 0xd66800, 0xffbd52, 0.94, -0.405);
     clap.scale.set(0.95, 1.35, 0.95);
   } else if (type === 'stardust_gift') {
-    // Deep Christmas crimson enamel gift box + rich gold ribbons + 3D gold bow
-    addShell(ORNAMENT_FORM_GEOS.giftBox, 0xc91e38, 0xff8a9d, 0.97, -0.30);
-    addShell(ORNAMENT_FORM_GEOS.giftRibA, 0xf0b830, 0xfff0b8, 0.98, -0.30);
-    addShell(ORNAMENT_FORM_GEOS.giftRibB, 0xf0b830, 0xfff0b8, 0.98, -0.30);
-    const bowL = addShell(ORNAMENT_FORM_GEOS.giftBowLoop, 0xffcc42, 0xfff6cf, 0.98, -0.145);
+    addShell(ORNAMENT_FORM_GEOS.giftBox, 0xb81632, 0xff6b88, 0.93, -0.30);
+    addLine(ORNAMENT_FORM_GEOS.giftBoxEdges, 0xffe394, 0.68, -0.30);
+    addShell(ORNAMENT_FORM_GEOS.giftRibA, 0xd99b14, 0xffe985, 0.94, -0.30);
+    addShell(ORNAMENT_FORM_GEOS.giftRibB, 0xd99b14, 0xffe985, 0.94, -0.30);
+    const bowL = addShell(ORNAMENT_FORM_GEOS.giftBowLoop, 0xe6a81c, 0xfff09e, 0.95, -0.145);
     bowL.position.set(-0.045, -0.145, 0);
     bowL.rotation.set(0.28, 0, 0.55);
-    const bowR = addShell(ORNAMENT_FORM_GEOS.giftBowLoop, 0xffcc42, 0xfff6cf, 0.98, -0.145);
+    const bowR = addShell(ORNAMENT_FORM_GEOS.giftBowLoop, 0xe6a81c, 0xfff09e, 0.95, -0.145);
     bowR.position.set(0.045, -0.145, 0);
     bowR.rotation.set(-0.28, 0, -0.55);
-    addShell(ORNAMENT_FORM_GEOS.giftKnot, 0xe09618, 0xfff2c2, 0.98, -0.165);
+    addShell(ORNAMENT_FORM_GEOS.giftKnot, 0xd48d10, 0xffe06b, 0.95, -0.165);
   } else if (type === 'xmas_stocking') {
-    // Rich crimson velvet stocking + snow-cream cuff + golden cuff pin
-    addShell(ORNAMENT_FORM_GEOS.stockingCuff, 0xeef3f8, 0xffffff, 0.98, -0.130);
-    addShell(ORNAMENT_FORM_GEOS.stockingLeg, 0xc91c34, 0xff8898, 0.97, -0.248);
-    const footS = addShell(ORNAMENT_FORM_GEOS.stockingFoot, 0xc91c34, 0xff8898, 0.97, -0.356);
+    addShell(ORNAMENT_FORM_GEOS.stockingCuff, 0xc8dced, 0xffffff, 0.94, -0.130);
+    addShell(ORNAMENT_FORM_GEOS.stockingLeg, 0xb5142e, 0xff6680, 0.93, -0.248);
+    const footS = addShell(ORNAMENT_FORM_GEOS.stockingFoot, 0xb5142e, 0xff6680, 0.93, -0.356);
     footS.position.set(0.062, -0.356, 0);
     footS.rotation.z = -1.26;
-    const cuffPin = addShell(ORNAMENT_FORM_GEOS.stockingAccent, 0xffc838, 0xfff4c2, 0.98, -0.135);
+    const cuffPin = addShell(ORNAMENT_FORM_GEOS.stockingAccent, 0xd99c18, 0xffee96, 0.94, -0.135);
     cuffPin.position.set(0.068, -0.135, 0.056);
   } else {
-    // gingerbread_man: baked gingerbread brown enamel + crimson bowtie + cream eyes & buttons
-    const headS = addShell(ORNAMENT_FORM_GEOS.gingerHead, 0x8f4c18, 0xd98c42, 0.97, -0.155);
+    const headS = addShell(ORNAMENT_FORM_GEOS.gingerHead, 0x8c4412, 0xf2a34e, 0.93, -0.155);
     headS.scale.set(1.05, 0.96, 0.56);
 
-    const torsoS = addShell(ORNAMENT_FORM_GEOS.gingerTorso, 0x8f4c18, 0xd98c42, 0.97, -0.285);
+    const torsoS = addShell(ORNAMENT_FORM_GEOS.gingerTorso, 0x8c4412, 0xf2a34e, 0.93, -0.285);
     torsoS.scale.set(1.10, 1.0, 0.56);
 
     const placeLimb = (x, y, rz) => {
-      const ls = addShell(ORNAMENT_FORM_GEOS.gingerLimb, 0x8f4c18, 0xd98c42, 0.96, y);
+      const ls = addShell(ORNAMENT_FORM_GEOS.gingerLimb, 0x8c4412, 0xf2a34e, 0.92, y);
       ls.position.set(x, y, 0);
       ls.rotation.z = rz;
       ls.scale.set(1, 1, 0.64);
@@ -4589,23 +4612,23 @@ function buildScheme1Ornament(type, isReflection) {
     placeLimb(-0.050, -0.390, -0.30);
     placeLimb(0.050, -0.390, 0.30);
 
-    const eyeL = addShell(ORNAMENT_FORM_GEOS.gingerButton, 0xfff6e5, 0xffffff, 0.98, -0.145);
+    const eyeL = addShell(ORNAMENT_FORM_GEOS.gingerButton, 0xf2dfc2, 0xfff6e5, 0.95, -0.145);
     eyeL.position.set(-0.025, -0.145, 0.039);
     eyeL.scale.setScalar(0.55);
-    const eyeR = addShell(ORNAMENT_FORM_GEOS.gingerButton, 0xfff6e5, 0xffffff, 0.98, -0.145);
+    const eyeR = addShell(ORNAMENT_FORM_GEOS.gingerButton, 0xf2dfc2, 0xfff6e5, 0.95, -0.145);
     eyeR.position.set(0.025, -0.145, 0.039);
     eyeR.scale.setScalar(0.55);
 
-    const bowtie = addShell(ORNAMENT_FORM_GEOS.gingerBowtie, 0xd92344, 0xff8da1, 0.98, -0.222);
+    const bowtie = addShell(ORNAMENT_FORM_GEOS.gingerBowtie, 0xc4183a, 0xff6e8c, 0.94, -0.222);
     bowtie.position.set(0, -0.222, 0.036);
     bowtie.scale.set(1.55, 0.72, 0.7);
-    const btn1 = addShell(ORNAMENT_FORM_GEOS.gingerButton, 0xfff3de, 0xffffff, 0.98, -0.268);
+    const btn1 = addShell(ORNAMENT_FORM_GEOS.gingerButton, 0xf7e3c4, 0xfff6e5, 0.95, -0.268);
     btn1.position.set(0, -0.268, 0.038);
-    const btn2 = addShell(ORNAMENT_FORM_GEOS.gingerButton, 0xd92344, 0xff8da1, 0.98, -0.312);
+    const btn2 = addShell(ORNAMENT_FORM_GEOS.gingerButton, 0xc4183a, 0xff6e8c, 0.95, -0.312);
     btn2.position.set(0, -0.312, 0.038);
   }
 
-  // Inner floating stardust core
+  // Subtle orbiting accent glints
   const innerDustMat = createOrnamentParticleMaterial(isReflection);
   const innerDust = new THREE.Points(getInnerStardustGeometry(type), innerDustMat);
   innerDust.renderOrder = isReflection ? 1 : 6;
@@ -4632,18 +4655,19 @@ function attachOrnamentInstance(wishData, animateIn = false) {
   anchorGroup.rotation.y = anchorYaw;
 
   const pendulumGroup = new THREE.Group();
-  const realBuilt = buildScheme1Ornament(wishData.type, false);
+  const realBuilt = buildOrnament3D(wishData.type, false);
 
-  // Subtle dark midnight backdrop halo so crystal lines pop cleanly over bright spiral ribbon
+  // Soft same-color jewel aura halo so neighboring needles bathe gently in ornament glow
   const darkHaloMat = new THREE.SpriteMaterial({
-    map: ornamentDarkHaloTex,
+    map: getOrnamentAuraTexture(wishData.type),
     transparent: true,
     opacity: 0.72,
-    depthWrite: false
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
   });
   const darkHaloSprite = new THREE.Sprite(darkHaloMat);
   darkHaloSprite.position.y = -0.29;
-  darkHaloSprite.scale.set(0.75, 0.75, 1);
+  darkHaloSprite.scale.set(0.92, 0.92, 1);
   darkHaloSprite.renderOrder = 4;
 
   const hookMat = new THREE.MeshBasicMaterial({
@@ -4672,7 +4696,7 @@ function attachOrnamentInstance(wishData, animateIn = false) {
   reflAnchorGroup.scale.set(1, -1, 1);
 
   const reflPendulumGroup = new THREE.Group();
-  const reflBuilt = buildScheme1Ornament(wishData.type, true);
+  const reflBuilt = buildOrnament3D(wishData.type, true);
   reflPendulumGroup.add(reflBuilt.group);
   reflPendulumGroup.scale.setScalar(ORNAMENT_BASE_SCALE);
   reflAnchorGroup.add(reflPendulumGroup);
