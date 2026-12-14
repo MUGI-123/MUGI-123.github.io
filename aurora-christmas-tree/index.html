@@ -702,19 +702,34 @@
     font-size: 12px;
     color: rgba(160, 222, 255, 0.78);
   }
-</style>
-
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  .boot-fallback {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 28px;
+    text-align: center;
+    color: rgba(214, 244, 255, 0.86);
+    font-size: 14px;
+    line-height: 1.65;
+    background: radial-gradient(circle at 50% 45%, rgba(8, 22, 46, 0.88) 0%, rgba(2, 6, 17, 0.96) 75%);
   }
-}
-</script>
+  .boot-fallback small {
+    color: rgba(158, 214, 240, 0.62);
+    font-size: 12px;
+  }
+</style>
 </head>
 <body>
   <canvas id="stage"></canvas>
+  <div class="boot-fallback" id="boot-fallback" role="alert">
+    <div id="boot-fallback-msg">极光圣诞树加载未完成，请尝试右上角「在浏览器中打开」或刷新页面</div>
+    <small>支持 Chrome / Safari / Edge 等现代浏览器</small>
+  </div>
 
   <!-- Top-Left Minimalist Code Poem (Hidden) + Handwritten Warmth Footnote -->
   <div class="code-poem intro-wait" id="code-poem" aria-hidden="true"></div>
@@ -884,8 +899,67 @@
   </div>
 
 <script type="module">
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+async function loadThreeAndControls() {
+  // Tier 1: Same-origin ./lib/ (zero importmap, zero external CDN dependency)
+  try {
+    const [THREE, ocMod] = await Promise.all([
+      import('./lib/three.module.min.js'),
+      import('./lib/OrbitControls.js')
+    ]);
+    if (THREE && ocMod?.OrbitControls) {
+      return { THREE, OrbitControls: ocMod.OrbitControls };
+    }
+  } catch (err) {
+    console.warn('[Boot] Local ./lib/ skipped:', err?.message || err);
+  }
+
+  // Tier 2: esm.sh (auto-rewritten ESM, no importmap required)
+  try {
+    const [THREE, ocMod] = await Promise.all([
+      import('https://esm.sh/three@0.160.0'),
+      import('https://esm.sh/three@0.160.0/examples/jsm/controls/OrbitControls.js')
+    ]);
+    if (THREE && ocMod?.OrbitControls) {
+      return { THREE, OrbitControls: ocMod.OrbitControls };
+    }
+  } catch (err) {
+    console.warn('[Boot] esm.sh skipped:', err?.message || err);
+  }
+
+  // Tier 3: jsDelivr mirrors with Blob-rewritten OrbitControls (no importmap required)
+  const bases = [
+    'https://fastly.jsdelivr.net/npm/three@0.160.0',
+    'https://cdn.jsdelivr.net/npm/three@0.160.0'
+  ];
+  for (const base of bases) {
+    try {
+      const threeUrl = `${base}/build/three.module.min.js`;
+      const ocUrl = `${base}/examples/jsm/controls/OrbitControls.js`;
+      const [THREE, ocRes] = await Promise.all([
+        import(threeUrl),
+        fetch(ocUrl)
+      ]);
+      if (!ocRes.ok) throw new Error(`HTTP ${ocRes.status}`);
+      const src = (await ocRes.text()).replace(/from\s+['"]three['"]/g, `from '${threeUrl}'`);
+      const blobUrl = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+      try {
+        const ocMod = await import(blobUrl);
+        if (THREE && ocMod?.OrbitControls) {
+          return { THREE, OrbitControls: ocMod.OrbitControls };
+        }
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+    } catch (err) {
+      console.warn(`[Boot] CDN ${base} skipped:`, err?.message || err);
+    }
+  }
+
+  throw new Error('无法加载 3D 渲染组件或当前浏览器不支持 WebGL');
+}
+
+async function boot() {
+const { THREE, OrbitControls } = await loadThreeAndControls();
 
 // ============================================================================
 // 1. Constants, Ownership ID & Device Adaptation
@@ -1502,17 +1576,17 @@ scene.fog = new THREE.FogExp2(0x020611, 0.0175);
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 170);
 const getDefaultCamDistance = () => {
   const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
-  return aspect < 0.7 ? 16.8 : 14.6;
+  return aspect < 0.7 ? 19.2 : 17.2;
 };
-camera.position.set(0, 4.15, getDefaultCamDistance());
+camera.position.set(0, 4.95, getDefaultCamDistance());
 
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(0, 3.65, 0);
+controls.target.set(0, 4.35, 0);
 controls.enableDamping = true;
 controls.dampingFactor = 0.065;
 controls.enablePan = false;
 controls.minDistance = 6.2;
-controls.maxDistance = 21.5;
+controls.maxDistance = 24.5;
 controls.minPolarAngle = 0.34;
 controls.maxPolarAngle = Math.PI * 0.486;
 const AUTO_ROTATE_BASE_SPEED = 0.42;
@@ -4898,6 +4972,7 @@ async function loadSupabaseCreateClient() {
     return window.supabase.createClient;
   }
   const umdUrls = [
+    './lib/supabase.js',
     'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js',
     'https://fastly.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js'
   ];
@@ -6144,6 +6219,17 @@ function animate(now) {
 }
 
 requestAnimationFrame(animate);
+}
+
+boot().catch((err) => {
+  console.error('[Boot] Failed:', err);
+  const fb = document.getElementById('boot-fallback');
+  if (fb) {
+    fb.style.display = 'flex';
+    const msg = document.getElementById('boot-fallback-msg');
+    if (msg) msg.textContent = `极光圣诞树加载未完成，请尝试右上角「在浏览器中打开」或刷新页面（${err?.message || '网络/WebGL 受限'}）`;
+  }
+});
 </script>
 </body>
 </html>
